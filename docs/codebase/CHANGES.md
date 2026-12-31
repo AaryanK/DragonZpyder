@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-30 — Public landing announcement visual audit
+
+- `.github/workflows/web.yml`: Advance the reviewed reference artifact to Web run 52875893880 at `44947f1a` after all 212 functional browser tests passed and all sixteen screenshots were inspected. Compare the original matrix unchanged: the landing announcement intentionally changes desktop/mobile home, prior base-branch file actions changed Files, and removal of unrelated workspace promotion changes Settings. Confirmed the fourteen non-home rendered surfaces match the previous inspected candidate (twelve pixel-identical; two differ by at most two channel values). The final candidate includes readable Personal release buttons and footer. Retain all comparisons, failure behavior and thresholds. A new exact-commit run is required to verify the fixed baseline; no deployment inference.
+
+- `web/frontend/src/HomeTemplate.jsx`: Resolve unreadable primary calls to action and low-contrast footer links identified in the actual desktop and mobile screenshots from Web run 52873934358. Reuse the existing hero button styles; set explicit foreground/background and theme-appropriate footer contrast; restore platform section numbering. No routing, authentication or capability changes.
+- `web/frontend/tests/native-routing.spec.js`: Assert both Personal release link destinations and computed foreground/background colors, plus visible footer-link color. Re-run the existing sixteen-screen visual gate without lowering its thresholds; final screenshots require review before selecting a new baseline.
+
+## 2026-12-30 — Public product positioning and brand separation
+
+- `web/frontend/src/HomeTemplate.jsx`: Present Personal as the released workspace and Developer as a distinct planned Playground; describe shared GEN_UI, executable capability search, modular APIs and durable work. Remove cross-product promotion; preserve navigation, auth/profile fetch, runtime indicators and existing application routes.
+- `web/frontend/index.html`: Align title, description, Open Graph, Twitter and WebSite structured data with product direction; retain canonical URL, existing assets and bootstrap.
+- `web/frontend/src/AccountTemplate.jsx`: Remove outbound business product promotion and neutralize the display label for imported identity; no change to authentication, grants, identity origin or API calls.
+- `web/backend/static/index.html`: Remove unrelated product naming from the legacy chat lab's scope disclaimer.
+- `web/frontend/scripts/check-build.mjs`: Extend rendered landing regression checks for Personal/Developer status and absence of cross-product marketing. Full CI and deployment qualification pending.
+- `web/frontend/tests/native-routing.spec.js`: Keep the responsive landing check, add distinct Developer roadmap and no-cross-promotion assertions, and expect a neutral imported-account label while retaining session confirmation and native CSRF checks. Initial CI found a duplicated hero heading and obsolete imported-account expectation; preserve the original hero tagline and retest. No auth or runtime changes.
+
 ## 2026-12-29 — Exact harness to namespace qualification
 
 - `.github/workflows/cpu-workstation.yml`: Run a test-only actual signed Computer HTTP service and disposable PostgreSQL on an internal Docker network, retaining existing guest kernel and image qualification.

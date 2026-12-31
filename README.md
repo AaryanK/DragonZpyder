@@ -1,12 +1,22 @@
 # DragonZpyder
 
-**Think. Create. Get things done.**
+**The model supplies intelligence. The user supplies authority. The platform enforces the boundaries.**
 
-DragonZpyder is a general-purpose AI agent platform and personal workspace. Express an objective through text, voice, images or files; use a shared model-independent harness to research, reason, coordinate authorized tools, execute code, create artifacts and delegate supported scheduled work.
+DragonZpyder is a model-independent agent operating and execution platform. It brings together AI models, authorized tools, adaptive interfaces, secure computing and durable workflows so people can turn intent into useful, inspectable work without being locked into one model.
 
-**[Open DragonZpyder](https://dragonzpyder.xyz/app) · [Website](https://dragonzpyder.xyz/) · [API documentation](https://api.dragonzpyder.xyz/docs) · [Architecture](docs/universal-harness-v4.md) · [Operly](https://github.com/AaryanK/Operly)**
+[Website](https://dragonzpyder.xyz/) · [Open Personal](https://dragonzpyder.xyz/app) · [API reference](https://api.dragonzpyder.xyz/docs) · [Architecture](docs/universal-harness-v4.md) · [Issues](https://github.com/AaryanK/DragonZpyder/issues)
 
-**Production status — December 2026:** the Personal workspace is live in production. Its released surfaces include chat, connected applications, generated and uploaded files, task records, computer allocation records, projects and customization. Availability depends on account entitlements, provider configuration, authorization and execution policy. Production deployment is not a blanket certification of every workflow or provider; inspect actual receipts, deployment and acceptance evidence before making capability-specific readiness claims.
+## Product direction
+
+| Experience | Purpose | Status |
+| --- | --- | --- |
+| **DragonZpyder Personal** | Everyday research, creation, connected apps, code and supported tasks through a polished workspace. Curated models and model-specific qualification are the direction; advanced controls are optional. | Personal workspace released; qualification ongoing |
+| **DragonZpyder Developer** | Distinct OpenRouter-powered Playground to configure, test, evaluate and deploy custom agents using shared infrastructure. | Planned / in development |
+| **Platform services** | Authenticated APIs, SDKs and MCP interfaces, executable capability search, secure computer execution and durable workflows. | Existing foundations; broader interoperability and SDK coverage in development |
+
+Personal does not expose the entire experimental model catalog by default. The Developer direction includes isolated workspaces, versioned agent configurations, reproducible evals, telemetry and controlled promotion, rollback and revocation. Planned access is bounded free experimentation, followed by an explicit BYOK or metered infrastructure choice; no automatic paid conversion. Limits, pricing and launch availability are not yet commitments.
+
+**Release status:** the Personal web workspace is released; individual capabilities depend on account entitlement, provider configuration, authorization and runtime. A merged commit or passing CI is not proof of production readiness. Verify the deployed revision and end-to-end outcome evidence.
 
 ## What you can do
 
@@ -39,10 +49,10 @@ Provider-specific restrictions, background authorization, file formats and workf
        Execution records and artifacts
                     |
     Hatchet / PostgreSQL / object storage
-        Observability via Langfuse
+        Execution telemetry and observability
 ```
 
-DragonZpyder owns Personal identity, sessions and intelligence. The shared harness coordinates model calls and authorized capabilities rather than depending on one model or protocol. Hatchet handles durable dispatch; PostgreSQL persists state and metadata; isolated compute executes code; object storage handles binary artifacts. Operly is a separate business workspace owning its own business data, membership, permissions and application policies. Integration does not grant implicit cross-workspace authority.
+DragonZpyder owns Personal identity, sessions and intelligence. The shared harness coordinates model calls and authorized capabilities rather than depending on one model or protocol. Hatchet handles durable dispatch; PostgreSQL persists state and metadata; isolated compute executes code; object storage handles binary artifacts. External capability providers own their own data, membership, permissions and application policies. Integration does not grant implicit cross-tenant authority.
 
 See [AGENTS.md](AGENTS.md), [Universal Harness V4](docs/universal-harness-v4.md), [platform ownership](docs/platform-ownership.md), [codebase guide](CODEBASE.md), and [security baseline](docs/security-baseline.md) for engineering contracts and constraints. Historical design documents may describe earlier implementation milestones; use current source and verified deployments for release decisions.
 
@@ -78,7 +88,7 @@ npm --prefix web/frontend test
 npm --prefix web/frontend run dev
 ```
 
-See [frontend instructions](web/frontend/README.md). A compiled local frontend alone does not create an authenticated Operly session or supply live provider credentials.
+See [frontend instructions](web/frontend/README.md). A compiled local frontend alone does not create an authenticated account session or supply live provider credentials.
 
 ### FastAPI services
 
@@ -102,17 +112,16 @@ cd api
 
 pytest -q \
   tests/test_personal_mcp_bridge.py \
-  tests/test_operly_mcp_client.py \
   tests/test_harness_v2.py
 ```
 
 The [API CI workflow](.github/workflows/dragonzpyder-api.yml) additionally launches **disposable PostgreSQL** to test checkpoint restart, concurrent goal fencing, two-wake Personal receipt persistence, replay rejection and cross-user isolation. Those PostgreSQL tests require their CI database and are not part of the no-database smoke command. Provider/model calls are not required by these tests.
 
-**No setup step here authorizes writing to a real user's Operly account.** Do not put live tokens in source, browser bundles, test fixtures or agent prompts.
+**No setup step here authorizes writing to a real user's connected account.** Do not put live tokens in source, browser bundles, test fixtures or agent prompts.
 
 ## Deployment and security model
 
-Railway currently hosts **separate** DragonZpyder Web, inference API, agent worker, Hatchet and database services. Operly is a separate product with its own release lifecycle. The Web and API each use explicit root directories and startup commands. A merged commit should be checked against the **actual deployed commit SHA**, not inferred from the branch name.
+Railway currently hosts **separate** DragonZpyder Web, inference API, agent worker, Hatchet and database services. The Web and API each use explicit root directories and startup commands. A merged commit should be checked against the **actual deployed commit SHA**, not inferred from the branch name.
 
 The agent, MCP, personal delegated execution, schedule registration, model spending, computer execution and mutating tools have independent gates. Their default-off behavior is intentional:
 
@@ -123,12 +132,19 @@ The agent, MCP, personal delegated execution, schedule registration, model spend
 - **Costs:** run inference through an authenticated metered gateway, cap work and model calls, and add end-to-end atomic parent/child budgets before enabling general parallel paid work.
 - **Approvals and evidence:** consequential actions require policy/approval paths; a model's completion statement is not independent verification.
 - **Revocation and privacy:** expiration, sign-out or revoked capability must prevent later use; memory/history deletion and cloud/local disclosure need explicit lifecycle policies.
-- **Computer access:** do not interpret an Operly Workspace sandbox adapter as permission to control the user's personal machine.
+- **Computer access:** do not interpret a connected workspace sandbox adapter as permission to control the user's personal machine.
 
 For current security and ownership details, see [security baseline](docs/security-baseline.md), [platform ownership](docs/platform-ownership.md), [agent harness notes](api/agent_platform/AGENT_HARNESS_V3.md), and [long-horizon canary specification](api/agent_platform/REAL_LONG_HORIZON_STAGING.md). Some older engineering notes describe earlier branches; use current source, CI, and deployment evidence to resolve their historical status.
 
 ## Development priorities
 
-Continue strengthening end-to-end task reliability, multimodal execution, interactive artifacts, provider coverage, durable recovery and cross-device accessibility. See current pull requests and the canonical architecture for engineering milestones and verified release evidence. Historical research concepts are not marketed as active products.
+- Qualify Personal models against actual task outcomes, tool reliability, GEN_UI compatibility, safety, latency and cost.
+- Build a distinct Developer Playground with bounded experimentation and secure BYOK/metered resource governance.
+- Standardize model-independent GEN_UI schemas and authorized action bindings.
+- Index executable capabilities for MCP search; expose authenticated discovery and execution to compatible external agents.
+- Strengthen durable DAG workflows, checkpoint recovery, idempotency, approvals and cancellation.
+- Simplify the shared harness and platform APIs; improve tenant isolation, resource accounting and outcome evidence.
+
+See current pull requests and the canonical architecture for implementation milestones. Roadmap items are not represented as released capabilities.
 
 **Connect intelligence. Preserve agency. Verify results.**
