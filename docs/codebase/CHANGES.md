@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-30 — Public landing announcement visual audit
+
+- `web/frontend/src/HomeTemplate.jsx`: Resolve unreadable primary calls to action and low-contrast footer links identified in the actual desktop and mobile screenshots from Web run 52873934358. Reuse the existing hero button styles; set explicit foreground/background and theme-appropriate footer contrast; restore platform section numbering. No routing, authentication or capability changes.
+- `web/frontend/tests/native-routing.spec.js`: Assert both Personal release link destinations and computed foreground/background colors, plus visible footer-link color. Re-run the existing sixteen-screen visual gate without lowering its thresholds; final screenshots require review before selecting a new baseline.
+
 ## 2026-12-30 — Public product positioning and brand separation
 
 - `web/frontend/src/HomeTemplate.jsx`: Present Personal as the released workspace and Developer as a distinct planned Playground; describe shared GEN_UI, executable capability search, modular APIs and durable work. Remove cross-product promotion; preserve navigation, auth/profile fetch, runtime indicators and existing application routes.

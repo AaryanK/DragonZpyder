@@ -669,6 +669,13 @@ test("home preserves word boundaries and responsive capability navigation",async
   await expect(page.locator("#workflows")).toBeVisible();
   await expect(page.locator("#ecosystem").getByRole("heading",{name:"DragonZpyder Developer",exact:true})).toBeVisible();
   await expect(page.locator("#ecosystem").getByText("In development",{exact:true})).toBeVisible();
+  // Visual regression found unreadable dark-on-dark release CTAs and a low-contrast footer.
+  for(const link of [page.getByRole("link",{name:"Open your workspace"}),page.getByRole("link",{name:"Open Personal AI"})]){
+    await expect(link).toHaveAttribute("href","/app");
+    await expect(link).toHaveCSS("color","rgb(255, 255, 255)");
+    await expect(link).toHaveCSS("background-color","rgb(184, 62, 21)");
+  }
+  await expect(page.locator("footer").getByRole("link",{name:"Privacy"})).toHaveCSS("color","rgb(89, 83, 78)");
   await expect(page.locator('a[href*="operly.dragonzpyder.xyz"]')).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
