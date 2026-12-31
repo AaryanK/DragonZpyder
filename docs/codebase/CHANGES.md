@@ -2,6 +2,8 @@
 
 ## 2026-12-30 — Public landing announcement visual audit
 
+- `.github/workflows/web.yml`: Advance the reviewed reference artifact to Web run 52875893880 at `44947f1a` after all 212 functional browser tests passed and all sixteen screenshots were inspected. Compare the original matrix unchanged: the landing announcement intentionally changes desktop/mobile home, prior base-branch file actions changed Files, and removal of unrelated workspace promotion changes Settings. Confirmed the fourteen non-home rendered surfaces match the previous inspected candidate (twelve pixel-identical; two differ by at most two channel values). The final candidate includes readable Personal release buttons and footer. Retain all comparisons, failure behavior and thresholds. A new exact-commit run is required to verify the fixed baseline; no deployment inference.
+
 - `web/frontend/src/HomeTemplate.jsx`: Resolve unreadable primary calls to action and low-contrast footer links identified in the actual desktop and mobile screenshots from Web run 52873934358. Reuse the existing hero button styles; set explicit foreground/background and theme-appropriate footer contrast; restore platform section numbering. No routing, authentication or capability changes.
 - `web/frontend/tests/native-routing.spec.js`: Assert both Personal release link destinations and computed foreground/background colors, plus visible footer-link color. Re-run the existing sixteen-screen visual gate without lowering its thresholds; final screenshots require review before selecting a new baseline.
 
