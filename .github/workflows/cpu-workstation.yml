@@ -49,6 +49,7 @@ jobs:
           python -m unittest -v test_runtime_expansion
           node --check workstation_qualification.mjs
           node --check workstation_extended_qualification.mjs
+          node --check workstation_resource_benchmark.mjs
 
   image-build:
     # Fixed runner OS: Ubuntu 24.04 AppArmor userns restrictions prevent uid_map writes.
@@ -86,6 +87,10 @@ jobs:
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
           # Repeat the exact runtime core profile in a credential-free fresh container.
           docker run "${flags[@]}" --entrypoint node dz-workstation-ci --input-type=module -e 'import {NamespaceComputerBackend} from "./namespace_backend.mjs"; await new NamespaceComputerBackend({host:"0".repeat(32),coordination:{}}).init();'
+          docker run "${flags[@]}" --entrypoint node dz-workstation-ci --input-type=module -e 'import {NamespaceComputerBackend} from "./namespace_backend.mjs"; const b=new NamespaceComputerBackend({host:"0".repeat(32),coordination:{}}); await b.init({fullPackages:false,deferBrowser:true}); if(b.browserGate.state!=="deferred")throw Error("Not deferred"); await b.ensureBrowserQualified(); if(b.browserGate.state!=="ready")throw Error("Not qualified");'
+          for app in chromium libreoffice blender freecad cadquery build123d openscad ffmpeg scientific manim tex; do
+            docker run "${flags[@]}" --memory 2g --memory-swap 2g --cpus 2 -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_resource_benchmark.mjs "$app"
+          done
           export DZ_STATIC_BROWSER_PREVIEW_FIXTURE="$(python3 -c 'import runpy; preview_program=runpy.run_path("api/agent_platform/computer_browser_preview.py")["preview_program"]; print(preview_program(b"<h1>Offline Chromium fixture</h1><script>throw Error(42)</script>"))')"
           docker run "${flags[@]}" -e DZ_STATIC_BROWSER_PREVIEW_FIXTURE -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
           docker run "${flags[@]}" --memory 2g --memory-swap 2g --cpus 2 -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs

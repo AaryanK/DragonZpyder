@@ -1,5 +1,16 @@
 # Tracked file inventory
 
+## Candidate idle cache reclaim and application resource benchmark
+
+- [`.github/workflows/cpu-workstation.yml`](../../.github/workflows/cpu-workstation.yml) — Retain full and default core qualification; add deferred gate and isolated per-application cgroup benchmark runs.
+- [`apps/sandbox_runner/namespace_backend.mjs`](../../apps/sandbox_runner/namespace_backend.mjs) — Observe startup memory; opt-in defer Chromium while retaining fresh isolation and fail-closed pre-allocation browser gate.
+- [`apps/sandbox_runner/namespace_backend.test.mjs`](../../apps/sandbox_runner/namespace_backend.test.mjs) — Cover deferred startup, concurrent single-flight browser gate and sticky failure before coordination claim.
+- [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) — Count active execution requests and invoke idle reclaim from existing sampler; expose independent browser readiness.
+- [`apps/sandbox_runner/resource_telemetry.mjs`](../../apps/sandbox_runner/resource_telemetry.mjs) — Read cgroup snapshots; sample workload peaks and perform bounded optional service-local file cache reclaim.
+- [`apps/sandbox_runner/resource_telemetry.test.mjs`](../../apps/sandbox_runner/resource_telemetry.test.mjs) — Verify bounded reclaim, idle check, unsupported handling, single-flight and sampled memory measurement.
+- [`apps/sandbox_runner/workstation_resource_benchmark.mjs`](../../apps/sandbox_runner/workstation_resource_benchmark.mjs) — Run one fixed offline application workload per dedicated container; record cgroup memory before, peak, exit, settled and latency.
+- [`apps/sandbox_runner/README.md`](../../apps/sandbox_runner/README.md) — Document opt-in flags, caveats and qualification.
+
 ## Exact harness-to-Computer qualification
 
 - [`api/tests/test_harness_namespace_e2e.py`](../../api/tests/test_harness_namespace_e2e.py) — Credential-free actual graph, signed transport, namespace and PostgreSQL fixture qualification.

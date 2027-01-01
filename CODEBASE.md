@@ -1,5 +1,7 @@
 # DragonZpyder — codebase navigation
 
+[Candidate idle cache reclamation and deferred browser qualification](docs/codebase/IMPLEMENTATION.md#candidate-idle-cache-reclamation-and-deferred-browser-qualification) documents opt-in flags, safety boundaries and independent workload measurements.
+
 [Lean Computer startup and bounded native document dispatch](docs/codebase/IMPLEMENTATION.md#lean-computer-startup-and-bounded-native-document-dispatch) splits image package qualification from the recurring live isolation probe and makes bounded native document output available on explicit requests.
 
 The [low-cost publication and voice admission policy](docs/codebase/IMPLEMENTATION.md#low-cost-text-publication-and-voice-admission) routes explicit standalone UTF-8 file requests to the existing native artifact service without requiring a cold Computer; production voice daily starts are uncapped by default while concurrency and provider accounting remain.

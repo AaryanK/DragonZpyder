@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,qualifyNamespace,validPhysicalUid,OWNER_UID_MIN,OWNER_UID_MAX} from "./namespace_backend.mjs";
+import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,qualifyNamespace,makeBrowserQualificationGate,validPhysicalUid,OWNER_UID_MIN,OWNER_UID_MAX} from "./namespace_backend.mjs";
 import {openCoordination,coordinationScopeHash} from "./coordination.mjs";
 import {parseScope} from "./scope.mjs";
 const host="0123456789abcdef0123456789abcdef";
@@ -261,7 +261,7 @@ test("read-only reaper polling does not lock a live session against publication"
 
 // Synthetic receipts exercise the whole startup workflow, not the live kernel.
 // The real namespace image CI still executes these exact guest probes.
-function qualificationFixture(failedStage=-1,fullPackages=true){
+function qualificationFixture(failedStage=-1,fullPackages=true,deferred=false){
   const aSnapshot=[{path:"user-a.txt",kind:"file",data:Buffer.from("synthetic A").toString("base64"),executable:false}];
   let calls=0;
   const run=async (input,options)=>{
@@ -280,6 +280,7 @@ function qualificationFixture(failedStage=-1,fullPackages=true){
         assert.match(input.arguments.code,/assert not Path\('user-a.txt'\)/);
         assert.match(input.arguments.code,/assert not Path\('\/app'\)/);
         assert.match(input.arguments.code,/docker.sock/);
+        if(deferred){assert.doesNotMatch(input.arguments.code,/playwright/);assert.equal(options.timeoutSeconds,35);assert.deepEqual(input.workspace,[]);result=ok("isolated",[]);break;}
         assert.match(input.arguments.code,/page.screenshot/);
         assert.match(input.arguments.code,/127\.0\.0\.1/);
         assert.equal(options.timeoutSeconds,60);
@@ -397,4 +398,38 @@ test("scoped cancellation requires the exact owner execution and waits for trust
   released.get(s2)();
   assert.equal((await peer).output.stdout,"peer-ok");
   assert.deepEqual(await runtime.cancelShell(id,a,s1),{state:"not_active",cancelled:false,cleanup_confirmed:false});
+});
+
+test("deferred boot preserves every non-browser gate",async()=>{
+  const opts={fullPackages:false,deferBrowser:true};
+  const fixture=qualificationFixture(-1,false,true);
+  await qualifyNamespace(fixture.run,opts);
+  assert.equal(fixture.calls(),6);
+  for(let stage=0;stage<6;stage++){
+    const failing=qualificationFixture(stage,false,true);
+    await assert.rejects(qualifyNamespace(failing.run,opts),/qualification failed/);
+    assert.equal(failing.calls(),stage+1);
+  }
+  await assert.rejects(qualifyNamespace(fixture.run,{fullPackages:true,deferBrowser:true}),/cannot defer/);
+});
+test("concurrent deferred allocations share a single gate; failure never claims a session",async()=>{
+  let calls=0,claims=0,reject;
+  const runtime=new NamespaceComputerBackend({host,coordination:{async createNamespace(){claims++;}},maxSessions:2});
+  runtime.browserGate=makeBrowserQualificationGate(()=>{calls++;return new Promise((_,no)=>{reject=no;});});
+  const one=runtime.create({scope:a}),two=runtime.create({scope:b});
+  const results=Promise.allSettled([one,two]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,1);assert.equal(claims,0);
+  reject(Error("synthetic"));
+  assert.ok((await results).every(r=>r.status==="rejected"&&r.reason.statusCode===503));
+  await assert.rejects(runtime.create({scope:a}),{statusCode:503});
+  assert.equal(runtime.browserGate.state,"failed");assert.equal(calls,1);assert.equal(claims,0);
+});
+test("successful browser gate is shared and cached for this boot",async()=>{
+  let calls=0;
+  const gate=makeBrowserQualificationGate(async()=>{calls++;});
+  assert.equal(gate.state,"deferred");
+  await Promise.all([gate.ensure(),gate.ensure()]);
+  await gate.ensure();
+  assert.equal(gate.state,"ready");assert.equal(calls,1);
 });

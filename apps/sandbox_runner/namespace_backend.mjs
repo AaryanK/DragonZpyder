@@ -1,4 +1,4 @@
-import { startupObservation, parseProcessStat } from "./resource_telemetry.mjs";
+import { startupObservation, parseProcessStat, memorySnapshot } from "./resource_telemetry.mjs";
 // Railway-native namespace executor. No Docker socket/daemon, no nested VM,
 // no writable host bind mounts. Bounded independent invocations per service replica.
 // Personal processes bind only the authenticated owner's durable disk. Legacy snapshot mode is rollback-only.
@@ -134,31 +134,19 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null,physi
 // Fixed startup stages only: no provider data, exception strings, user paths,
 // workspace names or credentials may enter these timing records.
 export async function qualifyStage(stage, check){
+  const before=await memorySnapshot();
   const started=performance.now();
   let outcome="failed";
   try{const result=await check();outcome="pass";return result;}
-  finally{startupObservation(stage,outcome,performance.now()-started);console.info("DZ_COMPUTER_STARTUP_STAGE "+JSON.stringify({stage,outcome,duration_ms:Math.round(performance.now()-started)}));}
+  finally{
+    const duration_ms=Math.round(performance.now()-started);
+    startupObservation(stage,outcome,duration_ms);
+    const after=await memorySnapshot();
+    console.info("DZ_COMPUTER_STARTUP_STAGE "+JSON.stringify({stage,outcome,duration_ms,memory_before:before,memory_after:after}));
+  }
 }
-export async function qualifyNamespace(execute=runNamespace,{fullPackages=true}={}){
-  // These synthetic inputs are fixed by source, not supplied by users.
-  console.info("DZ_COMPUTER_QUALIFICATION_PROFILE "+(fullPackages?"full_image":"runtime_core"));
-  await qualifyStage("namespace_network",async()=>{
-    const probe=await execute({probe:fullPackages?true:"core"},{timeoutSeconds:40});
-    if(probe?.probe!==true||probe.pid!==1||probe.uid!==10001||probe.cleanup!==true)throw fail("Namespace isolation qualification failed");
-    for(const name of ["pid","mnt","net","ipc","user","uts"]){
-      if(typeof probe.namespaces?.[name]!=="string"||probe.namespaces[name]===await fs.readlink("/proc/self/ns/"+name))throw fail("Namespace boundary readback failed");
-    }
-  });
-  const run=(code,workspace=[])=>execute({tool:"python.exec",arguments:{code,timeout_seconds:15},workspace},{timeoutSeconds:35});
-  const snapshot=await qualifyStage("python_workspace",async()=>{
-    const a=await run("from pathlib import Path; import os; assert os.getuid()==10001; Path('user-a.txt').write_text('synthetic A'); print(123*456)");
-    if(a?.cleanup!==true||a.packet?.ok!==true||a.packet?.result?.stdout?.trim()!=="56088"||a.packet?.result?.exit_code!==0)throw fail("Namespace Python qualification failed");
-    return validateSnapshot(a.workspace);
-  });
-  // The fresh, empty guest independently proves cross-user isolation before
-  // doing the real localhost/browser smoke test. This saves one guest launch
-  // without skipping either policy check or reusing the first owner snapshot.
-  await qualifyStage("fresh_guest_browser",async()=>{
+export async function qualifyFreshBrowser(execute=runNamespace){
+  return qualifyStage("fresh_guest_browser",async()=>{
     const browserCode = `from pathlib import Path
 assert not Path('user-a.txt').exists(); assert not Path('/app').exists(); assert not Path('/var/run/docker.sock').exists()
 print('isolated')
@@ -191,6 +179,42 @@ print('browser-qualified')`;
       throw fail("Fresh guest cross-user filesystem or Chromium/Playwright qualification failed");
     }
   });
+}
+// One single-flight receipt per boot. A failed qualification stays failed.
+export function makeBrowserQualificationGate(check){
+  let pending=null,state="deferred";
+  return {get state(){return state;},ensure(){
+    if(!pending){state="starting";pending=Promise.resolve().then(check).then(
+      ()=>{state="ready";},error=>{state="failed";throw error;});}
+    return pending;
+  }};
+}
+export async function qualifyNamespace(execute=runNamespace,{fullPackages=true,deferBrowser=false}={}){
+  if(fullPackages&&deferBrowser)throw fail("Full qualification cannot defer browser");
+  // These synthetic inputs are fixed by source, not supplied by users.
+  console.info("DZ_COMPUTER_QUALIFICATION_PROFILE "+(fullPackages?"full_image":"runtime_core"));
+  await qualifyStage("namespace_network",async()=>{
+    const probe=await execute({probe:fullPackages?true:"core"},{timeoutSeconds:40});
+    if(probe?.probe!==true||probe.pid!==1||probe.uid!==10001||probe.cleanup!==true)throw fail("Namespace isolation qualification failed");
+    for(const name of ["pid","mnt","net","ipc","user","uts"]){
+      if(typeof probe.namespaces?.[name]!=="string"||probe.namespaces[name]===await fs.readlink("/proc/self/ns/"+name))throw fail("Namespace boundary readback failed");
+    }
+  });
+  const run=(code,workspace=[])=>execute({tool:"python.exec",arguments:{code,timeout_seconds:15},workspace},{timeoutSeconds:35});
+  const snapshot=await qualifyStage("python_workspace",async()=>{
+    const a=await run("from pathlib import Path; import os; assert os.getuid()==10001; Path('user-a.txt').write_text('synthetic A'); print(123*456)");
+    if(a?.cleanup!==true||a.packet?.ok!==true||a.packet?.result?.stdout?.trim()!=="56088"||a.packet?.result?.exit_code!==0)throw fail("Namespace Python qualification failed");
+    return validateSnapshot(a.workspace);
+  });
+  // The fresh, empty guest independently proves cross-user isolation before
+  // doing the real localhost/browser smoke test. This saves one guest launch
+  // without skipping either policy check or reusing the first owner snapshot.
+  if(deferBrowser){
+    await qualifyStage("fresh_guest_isolation",async()=>{
+      const result=await run("from pathlib import Path; assert not Path('user-a.txt').exists(); assert not Path('/app').exists(); assert not Path('/var/run/docker.sock').exists(); print('isolated')");
+      if(result?.cleanup!==true||result.packet?.ok!==true||result.packet.result?.stdout?.trim()!=="isolated"||result.packet.result?.exit_code!==0)throw fail("Fresh guest isolation qualification failed");
+    });
+  }else await qualifyFreshBrowser(execute);
   const restoredSnapshot=await qualifyStage("descendant_cleanup",async()=>{
     const detached=await execute({tool:"terminal.exec",arguments:{command:"setsid bash -c 'exec -a dz-namespace-detached sleep 120' </dev/null >/dev/null 2>&1 & printf launched",timeout_seconds:10},workspace:snapshot},{timeoutSeconds:30});
     if(detached?.cleanup!==true||detached.packet?.ok!==true||detached.packet?.result?.stdout!=="launched"||detached.packet?.result?.exit_code!==0)throw fail("Detached process cleanup qualification failed");
@@ -204,7 +228,7 @@ print('browser-qualified')`;
     const rejected=await run("from pathlib import Path; Path('bad-link').symlink_to('user-a.txt'); Path('user-a.txt').write_text('uncommitted')",snapshot);
     if(rejected?.cleanup!==true||rejected.packet?.ok!==false||rejected.packet.error_type!=="WorkspaceSnapshotRejected"||JSON.stringify(rejected.workspace)!==JSON.stringify(snapshot))throw fail("Snapshot rejection recovery qualification failed");
   });
-  console.log("DZ_NAMESPACE_QUALIFIED python=pass cross_user=pass descendant_cleanup=pass workspace=pass browser=pass localhost=pass");
+  console.log("DZ_NAMESPACE_QUALIFIED python=pass cross_user=pass descendant_cleanup=pass workspace=pass browser="+(deferBrowser?"deferred":"pass")+" localhost=pass");
 }
 // Personal filesystem identity deliberately excludes conversation/run/worker IDs.
 export function personalFilesIdentity(scope,key){
@@ -272,19 +296,20 @@ export class NamespaceComputerBackend{
     this.ownerUids=ownerUids;
     this.longCommandsEnabled=process.env.DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED==="1";
     this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
-    this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();this.activeRoots=new Map();this.activeCommands=new Map();
+    this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();this.activeRoots=new Map();this.activeCommands=new Map();this.browserGate=null;
   }
   expected(scope){return namespaceId(this.host,scope);}
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
   receipt(id,row,state){return {id,session_id:id,state,expired:new Date(row.expires_at).getTime()<=Date.now(),expires_at:new Date(row.expires_at).toISOString(),
     isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,personal_files:!!this.sessions.get(id)?.ownerKey,long_commands:this.sessions.get(id)?.longCommands===true,tools:SCOPED_TOOLS};}
-  async init({fullPackages=process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1"}={}){
+  async init({fullPackages=process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1",deferBrowser=!fullPackages&&process.env.DRAGONZPYDER_COMPUTER_DEFER_BROWSER_QUALIFICATION==="1"}={}){
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
     // The exact image still receives full package qualification in CI.
-    // Every real boot runs the same namespace, interpreter, browser and cleanup
-    // gates; only redundant scientific-library imports are omitted.
-    await qualifyNamespace(this.executeNamespace,{fullPackages});
+    // The default boot retains the browser gate. Opt-in deferral keeps all
+    // isolation gates at boot and the real browser gate before allocation.
+    await qualifyNamespace(this.executeNamespace,{fullPackages,deferBrowser});
+    if(deferBrowser)this.browserGate=makeBrowserQualificationGate(()=>qualifyFreshBrowser(this.executeNamespace));
     if(this.ownerUids){
       await qualifyOwnerUidRange();
       await this.db.initOwnerIdentities();
@@ -327,12 +352,23 @@ export class NamespaceComputerBackend{
           })));
     });
   }
+  async ensureBrowserQualified(){if(this.browserGate)await this.browserGate.ensure();}
   async create(payload){
     const req=parseCreate(payload,this.longCommandsEnabled),id=this.expected(req.scope),hash=this.identity(id,req.scope);
     if((this.personalFilesKey&&req.personalFiles===undefined)||
        (req.personalFiles===true&&(!this.personalFilesKey||req.scope.scopeKind!=="personal")))throw fail("Personal filesystem mode mismatch",409);
     if(this.busy.has(id)||this.sessions.has(id)||this.creating.has(id)||this.sessions.size+this.creating.size>=this.maxSessions)
       throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
+    // The signed request has passed scope parsing. Do not claim a session
+    // or allow user code before the real browser qualification passes.
+    if(this.browserGate){
+      try{await this.ensureBrowserQualified();}catch{
+        throw Object.assign(fail("Browser qualification unavailable"),{allocationId:id});
+      }
+      // Capacity may have changed while simultaneous requests shared the gate.
+      if(this.busy.has(id)||this.sessions.has(id)||this.creating.has(id)||this.sessions.size+this.creating.size>=this.maxSessions)
+        throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
+    }
     this.creating.add(id);this.busy.add(id);
     try{
       const row=await this.db.createNamespace(id,hash,this.boot,req.profile,req.ttlSeconds,this.maxSessions);

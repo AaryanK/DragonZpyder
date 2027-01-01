@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-31 — Candidate idle cache reclamation and per-application latency
+
+- `.github/workflows/cpu-workstation.yml`: Retain full and default core qualification; add deferred gate and isolated per-application cgroup benchmark runs.
+- `apps/sandbox_runner/namespace_backend.mjs`: Observe startup memory; opt-in defer Chromium while retaining fresh isolation and fail-closed pre-allocation browser gate.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Cover deferred startup, concurrent single-flight browser gate and sticky failure before coordination claim.
+- `apps/sandbox_runner/server.mjs`: Count active execution requests and invoke idle reclaim from existing sampler; expose independent browser readiness.
+- `apps/sandbox_runner/resource_telemetry.mjs`: Read cgroup snapshots; sample workload peaks and perform bounded optional service-local file cache reclaim.
+- `apps/sandbox_runner/resource_telemetry.test.mjs`: Verify bounded reclaim, idle check, unsupported handling, single-flight and sampled memory measurement.
+- `apps/sandbox_runner/workstation_resource_benchmark.mjs`: Run one fixed offline application workload per dedicated container; record cgroup memory before, peak, exit, settled and latency.
+- `apps/sandbox_runner/README.md`: Document opt-in flags, caveats and qualification.
+- `CODEBASE.md`: Link the new execution and measurement guide.
+- `docs/codebase/IMPLEMENTATION.md`: Describe idle reclamation, lazy browser gate and measurement caveats.
+- `docs/codebase/FILE_INDEX.md`: Index the new benchmark and updated source paths.
+- `docs/codebase/CHANGES.md`: Record candidate changes and limits.
+
+Both runtime flags remain disabled by default; no production deployment or observed candidate latency is claimed.
+
 ## 2026-12-30 — Public landing announcement visual audit
 
 - `.github/workflows/web.yml`: Advance the reviewed reference artifact to Web run 52875893880 at `44947f1a` after all 212 functional browser tests passed and all sixteen screenshots were inspected. Compare the original matrix unchanged: the landing announcement intentionally changes desktop/mobile home, prior base-branch file actions changed Files, and removal of unrelated workspace promotion changes Settings. Confirmed the fourteen non-home rendered surfaces match the previous inspected candidate (twelve pixel-identical; two differ by at most two channel values). The final candidate includes readable Personal release buttons and footer. Retain all comparisons, failure behavior and thresholds. A new exact-commit run is required to verify the fixed baseline; no deployment inference.

@@ -1,9 +1,10 @@
 // Fixed numeric host observations, no PID names, command lines or user paths.
 // Never polls from outside the running service; sampling cannot wake a sleeping replica.
 import fs from "node:fs/promises";
+import {constants} from "node:fs";
 import crypto from "node:crypto";
 const epoch=crypto.randomUUID(), startup={};
-const stages=new Set(["coordination","namespace_coordination","computer_qualification","namespace_network","python_workspace","fresh_guest_browser","descendant_cleanup","workspace_handoff","snapshot_rollback","personal_disk","concurrent_guests"]);
+const stages=new Set(["coordination","namespace_coordination","computer_qualification","namespace_network","python_workspace","fresh_guest_browser","fresh_guest_isolation","descendant_cleanup","workspace_handoff","snapshot_rollback","personal_disk","concurrent_guests"]);
 export function startupObservation(stage,outcome,ms){
   if(stages.has(stage)&&Number.isFinite(ms)&&ms>=0)startup[stage]={ms:Math.round(ms),ok:outcome==="pass"};
 }
@@ -12,6 +13,68 @@ const numeric=s=>s!==null&&/^\d+$/.test(s.trim())?Number(s.trim()):null;
 export function parseMemoryStat(raw){
   const rows=Object.fromEntries((raw||"").split("\n").map(x=>x.split(" ")));
   return Object.fromEntries(["anon","file","inactive_file","slab","kernel","shmem"].map(k=>[k,numeric(rows[k]??null)]));
+}
+// Shared cgroup observations: not per-process attribution or a billing receipt.
+export async function memorySnapshot(base="/sys/fs/cgroup"){
+  const [current,stat]=await Promise.all([read(base+"/memory.current"),read(base+"/memory.stat")]);
+  return {memory_current:numeric(current),...parseMemoryStat(stat)};
+}
+
+// A fixed, bounded sample interval captures observed peaks, not an exact peak.
+export async function measureMemory(action,{snapshot=memorySnapshot,intervalMs=100,settleMs=1000}={}){
+  const before=await snapshot(),peak={...before};
+  const absorb=row=>{for(const [key,value] of Object.entries(row))if(Number.isFinite(value))
+    peak[key]=Number.isFinite(peak[key])?Math.max(peak[key],value):value;};
+  const started=performance.now();
+  let pending=null, result, error, failed=false;
+  const timer=setInterval(()=>{if(!pending)pending=snapshot().then(absorb,()=>{}).finally(()=>{pending=null;});},intervalMs);
+  try{result=await action();}catch(e){failed=true;error=e;}
+  finally{clearInterval(timer);if(pending)await pending;}
+  const duration_ms=Math.round(performance.now()-started),after=await snapshot();absorb(after);
+  if(settleMs>0)await new Promise(resolve=>setTimeout(resolve,settleMs));
+  const settled=await snapshot();absorb(settled);
+  return {result,error,failed,measurement:{duration_ms,before,peak,after,settled}};
+}
+
+const MiB=1024*1024;
+async function ownCgroup(){
+  // Require the runner to be in the visible cgroup root and its PID to be
+  // listed there. Never traverse to a parent or use system-wide drop_caches.
+  const [membership,procs,stat]=await Promise.all([read("/proc/self/cgroup"),read("/sys/fs/cgroup/cgroup.procs"),fs.statfs("/sys/fs/cgroup").catch(()=>null)]);
+  return stat?.type===0x63677270 && membership?.trim()==="0::/" &&
+    procs?.split(/\s+/).includes(String(process.pid));
+}
+async function writeReclaim(bytes){
+  const file=await fs.open("/sys/fs/cgroup/memory.reclaim",constants.O_WRONLY|constants.O_NOFOLLOW);
+  try{await file.writeFile(String(bytes)+" swappiness=0");}finally{await file.close();}
+}
+
+// Opt-in best effort. One bounded attempt per idle sample; no global cache
+// eviction, no fallback to swap-capable reclaim, no permission escalation.
+export function makeIdleCacheReclaimer({enabled=false,isIdle=()=>false,snapshot=memorySnapshot,
+  ownsCgroup=ownCgroup,write=writeReclaim,emit=row=>console.info("DZ_COMPUTER_CACHE_RECLAIM "+JSON.stringify(row))}={}){
+  let running=false,unsupported=false;
+  return async function reclaim(){
+    if(!enabled||running||unsupported||!isIdle())return null;
+    running=true;
+    try{
+      const before=await snapshot();
+      if(!Number.isFinite(before.inactive_file)||before.inactive_file<128*MiB)return null;
+      if(!await ownsCgroup()){unsupported=true;emit({outcome:"unsupported_cgroup"});return null;}
+      if(!isIdle())return null;
+      const requested=Math.min(64*MiB,Math.floor(before.inactive_file/2));
+      const started=performance.now();let outcome="returned";
+      try{await write(requested);}catch(error){
+        if(error?.code==="EAGAIN")outcome="partial";
+        else if(["EROFS","ENOENT","EACCES","EPERM","EINVAL","EOPNOTSUPP"].includes(error?.code)){
+          unsupported=true;outcome="unsupported";
+        }else outcome="failed";
+      }
+      const after=await snapshot();
+      const row={outcome,requested_bytes:requested,duration_ms:Math.round(performance.now()-started),before,after};
+      emit(row);return row;
+    }finally{running=false;}
+  };
 }
 // /proc stat names can contain spaces and parentheses; the trailing fields
 // start after the last closing parenthesis. Return only numeric identity.
