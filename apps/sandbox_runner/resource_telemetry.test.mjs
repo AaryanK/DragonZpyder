@@ -1,9 +1,12 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {parseMemoryStat,sampleResources,startupObservation,ownerProcessGroups,parseProcessStat,makeIdleCacheReclaimer,measureMemory} from "./resource_telemetry.mjs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {parseMemoryStat,sampleResources,startupObservation,ownerProcessGroups,parseProcessStat,makeIdleCacheReclaimer,measureMemory,resourceCounters,observeNamespaceWorkload,adviseImageCache} from "./resource_telemetry.mjs";
 test("cgroup cache vs anonymous bytes remain distinct; missing metrics remain unknown",()=>{
   assert.deepEqual(parseMemoryStat("anon 10\nfile 20\ninactive_file 15\n"),{
-    anon:10,file:20,inactive_file:15,slab:null,kernel:null,shmem:null
+    anon:10,file:20,inactive_file:15,active_file:null,slab:null,kernel:null,shmem:null
   });
 });
 test("bounded safe process snapshot and fixed startup stage",async()=>{
@@ -27,26 +30,63 @@ test("grouped owner RSS is advisory and fences PID reuse without exposing identi
   assert.deepEqual(parseProcessStat("10 (shell with ) paren) "+fields.join(" ")),{parent:1,cpu:11,start:100});
 });
 
-test("cache reclaim is idle-only, bounded, single-flight and fails safely",async()=>{
-  let idle=false,writes=0,release;
-  const snapshot=async()=>({inactive_file:512*1024**2,memory_current:600*1024**2});
-  const reclaimer=makeIdleCacheReclaimer({enabled:true,isIdle:()=>idle,snapshot,ownsCgroup:async()=>true,
-    write:async bytes=>{writes++;assert.equal(bytes,64*1024**2);await new Promise(resolve=>release=resolve);throw Object.assign(Error(),{code:"EAGAIN"});},emit:()=>{}});
+test("image advice is idle-only, single-flight, bounded to two tested targets per idle epoch",async()=>{
+  let idle=false,writes=[],release,epoch=1;
+  const snapshot=async()=>({inactive_file:512*1024**2,file:600*1024**2,memory_current:640*1024**2});
+  const reclaimer=makeIdleCacheReclaimer({enabled:true,isIdle:()=>idle,idleEpoch:()=>epoch,snapshot,
+    advise:async app=>{writes.push(app);if(writes.length===1)await new Promise(resolve=>release=resolve);return 64*1024**2;},emit:()=>{}});
   assert.equal(await reclaimer(),null);idle=true;
   const first=reclaimer();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(await reclaimer(),null);release();
-  assert.equal((await first).outcome,"partial");assert.equal(writes,1);
-  const disabled=makeIdleCacheReclaimer({isIdle:()=>true,write:()=>assert.fail()});
-  assert.equal(await disabled(),null);
-  const unsupported=makeIdleCacheReclaimer({enabled:true,isIdle:()=>true,snapshot,ownsCgroup:async()=>true,
-    write:async()=>{writes++;throw Object.assign(Error(),{code:"EROFS"});},emit:()=>{}});
-  assert.equal((await unsupported()).outcome,"unsupported");assert.equal(await unsupported(),null);assert.equal(writes,2);
+  assert.equal((await first).requested_bytes,64*1024**2);
+  assert.equal((await reclaimer()).app,"blender");
+  assert.equal(await reclaimer(),null);
+  assert.deepEqual(writes,["chromium","blender"]);
+  epoch++;
+  assert.equal((await reclaimer()).app,"chromium");
+  assert.equal(await makeIdleCacheReclaimer({isIdle:()=>true,advise:()=>assert.fail()})(),null);
+  await assert.rejects(adviseImageCache("/workspace/private"),/Unknown cache target/);
 });
-test("cache reclaim rechecks activity and minimum file cache after starting",async()=>{
-  let idle=true;
-  const opts={enabled:true,isIdle:()=>idle,write:()=>assert.fail(),emit:()=>{}};
+test("cache advice rechecks activity, idle epoch and minimum inactive file cache before dispatch",async()=>{
+  let idle=true,epoch=1;
+  const opts={enabled:true,isIdle:()=>idle,idleEpoch:()=>epoch,advise:()=>assert.fail(),emit:()=>{}};
   assert.equal(await makeIdleCacheReclaimer({...opts,snapshot:async()=>({inactive_file:1})})(),null);
-  assert.equal(await makeIdleCacheReclaimer({...opts,snapshot:async()=>({inactive_file:512*1024**2}),ownsCgroup:async()=>{idle=false;return true;}})(),null);
+  assert.equal(await makeIdleCacheReclaimer({...opts,snapshot:async()=>{idle=false;return {inactive_file:512*1024**2};}})(),null);
+  idle=true;
+  assert.equal(await makeIdleCacheReclaimer({...opts,snapshot:async()=>{epoch++;return {inactive_file:512*1024**2};}})(),null);
+});
+test("unsupported advice fails safely, never retries in same idle epoch",async()=>{
+  let calls=0;
+  const reclaim=makeIdleCacheReclaimer({enabled:true,isIdle:()=>true,snapshot:async()=>({inactive_file:512*1024**2}),
+    advise:async()=>{calls++;throw Error("private failure");},emit:r=>{assert.equal(r.outcome,"failed");assert.equal(r.requested_bytes,null);assert.ok(!JSON.stringify(r).includes("private failure"));}});
+  await reclaim();await reclaim();assert.equal(await reclaim(),null);assert.equal(calls,2);
+});
+test("resource counter snapshots preserve unknown fields and sum device I/O",async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"dz-cgroup-fixture-"));
+  try{
+    await fs.writeFile(path.join(dir,"memory.current"),"100");
+    await fs.writeFile(path.join(dir,"memory.stat"),"anon 20\nfile 50\nactive_file 9\n");
+    await fs.writeFile(path.join(dir,"cpu.stat"),"usage_usec 123\nuser_usec 100\n");
+    await fs.writeFile(path.join(dir,"io.stat"),"8:0 rbytes=6 wbytes=3\n8:1 rbytes=4 wbytes=2\n");
+    const row=await resourceCounters(dir);
+    assert.equal(row.memory_current,100);assert.equal(row.active_file,9);
+    assert.equal(row.cpu_usec,123);assert.equal(row.io_read_bytes,10);assert.equal(row.io_write_bytes,5);
+    await fs.unlink(path.join(dir,"io.stat"));assert.equal((await resourceCounters(dir)).io_read_bytes,null);
+  }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+test("workload profile preserves receipts and logs only bounded numeric observations",async()=>{
+  let calls=0,profile;
+  const snapshot=async()=>({memory_current:100+calls*10,file:50-calls,anon:10,cpu_usec:100+calls++,io_read_bytes:50,io_write_bytes:0});
+  const receipt={cleanup:true,packet:{ok:true,result:{exit_code:0,stdout:"private output"}}};
+  const result=await observeNamespaceWorkload("python.exec",async root=>{
+    root({pid:123,start:456});await new Promise(r=>setTimeout(r,15));return receipt;
+  },{enabled:true,snapshot,intervalMs:2,processSnapshot:async root=>root?{rss_sum:200,processes:3}:null,emit:r=>profile=r});
+  assert.equal(result,receipt);assert.equal(profile.ok,true);assert.equal(profile.cleanup,true);
+  assert.equal(profile.peak_rss_sum_bytes,200);assert.equal(profile.peak_processes,3);
+  assert.ok(profile.file_delta_bytes<0);assert.ok(profile.cpu_usec>0);
+  assert.ok(!JSON.stringify(profile).includes("private output"));
+  await assert.rejects(observeNamespaceWorkload("terminal.exec",async()=>{throw Error("original error");},{enabled:true,snapshot:async()=>{throw Error("unavailable");},emit:r=>assert.equal(r.ok,false)}),/original error/);
+  assert.equal(await observeNamespaceWorkload("python.exec",async()=>receipt,{snapshot:()=>assert.fail()}),receipt);
 });
 test("memory measurement separates baseline, observed peak, exit and settled memory",async()=>{
   let value=10;

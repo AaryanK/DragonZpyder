@@ -1,4 +1,4 @@
-import { startupObservation, parseProcessStat, memorySnapshot } from "./resource_telemetry.mjs";
+import { startupObservation, parseProcessStat, memorySnapshot, observeNamespaceWorkload } from "./resource_telemetry.mjs";
 // Railway-native namespace executor. No Docker socket/daemon, no nested VM,
 // no writable host bind mounts. Bounded independent invocations per service replica.
 // Personal processes bind only the authenticated owner's durable disk. Legacy snapshot mode is rollback-only.
@@ -44,6 +44,8 @@ export function namespaceArgs(ownerDisk=null){
     "--ro-bind-try","/etc/alternatives","/etc/alternatives",
     // Debian Chromium launcher sources its image-owned configuration scripts.
     "--ro-bind-try","/etc/chromium.d","/etc/chromium.d",
+    // Debian office registry/configuration copied at image build, never host /etc.
+    "--ro-bind-try","/opt/dz-libreoffice-config","/etc/libreoffice",
     // TeX formats and configuration are image-owned and read-only. No generic /etc or /var bind.
     "--ro-bind-try","/etc/texmf","/etc/texmf",
     "--ro-bind-try","/var/lib/texmf","/var/lib/texmf",
@@ -290,6 +292,7 @@ export class NamespaceComputerBackend{
   constructor({host,coordination,execute=runNamespace,maxSessions=1,personalFilesKey=null,prepareDisk=preparePersonalDisk,ownerUids=false}={}){
     if(!HOST.test(host||"")||!coordination||!Number.isInteger(maxSessions)||maxSessions<1||maxSessions>8)throw fail("Namespace service configuration unavailable");
     this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
+    this.profileWorkloads=process.env.DRAGONZPYDER_COMPUTER_RESOURCE_PROFILING_ENABLED==="1";
     if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
     this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;
     if(typeof ownerUids!=="boolean"||ownerUids&&(!personalFilesKey||typeof coordination.ownerIdentity!=="function"))throw fail("Owner UID policy unavailable");
@@ -476,17 +479,18 @@ export class NamespaceComputerBackend{
       const started=performance.now();
       let result;
       const timeoutSeconds=Math.max(90,(args.timeout_seconds??30)+30);
-      if(session.ownerKey){
-        // No owner-wide lock, filesystem snapshot, or restore/capture cycle.
-        // Each invocation has its own PID namespace and private temporary state.
-        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk,physicalUid,timeoutSeconds,
-          onStart:root=>this.activeRoots.set(id,{...root,owner:session.ownerKey}),
-          onCancelReady:requestCancel=>{
-            if(commandState){commandState.requestCancel=requestCancel;if(commandState.requested)requestCancel();}
-          }});
-      }else{
-        result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace},{timeoutSeconds});
-      }
+      result=await observeNamespaceWorkload(tool,observeRoot=>{
+        if(session.ownerKey){
+          // No owner-wide lock, filesystem snapshot, or restore/capture cycle.
+          // Each invocation has its own PID namespace and private temporary state.
+          return this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk,physicalUid,timeoutSeconds,
+            onStart:root=>{this.activeRoots.set(id,{...root,owner:session.ownerKey});observeRoot?.(root);},
+            onCancelReady:requestCancel=>{
+              if(commandState){commandState.requestCancel=requestCancel;if(commandState.requested)requestCancel();}
+            }});
+        }
+        return this.executeNamespace({tool,arguments:args,workspace:session.workspace},{timeoutSeconds,onStart:observeRoot});
+      },{enabled:this.profileWorkloads});
       exited=true;
       if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean"||
           result.packet.ok&&(!result.packet.result||typeof result.packet.result!=="object"||Array.isArray(result.packet.result)))throw fail("Invalid tool receipt");

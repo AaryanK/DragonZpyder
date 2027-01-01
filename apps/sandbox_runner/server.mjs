@@ -205,7 +205,11 @@ function sendJson(res, status, value, { signed = true } = {}) {
     res.setHeader("X-DZ-Runner-Trace",receipt);
     res.setHeader("X-DZ-Runner-Trace-Proof",hmac(Buffer.from("dz-runner-trace-v1\n"+res.dzNonce+"\n"+status+"\n"+receipt)));
     if(resourceSnapshot){
-      const encoded=Buffer.from(JSON.stringify(resourceSnapshot)).toString("base64url");
+      let encoded=Buffer.from(JSON.stringify(resourceSnapshot)).toString("base64url");
+      if(encoded.length>4096){
+        const {latest_workloads,latest_cache_advice,...metrics}=resourceSnapshot.metrics;
+        encoded=Buffer.from(JSON.stringify({...resourceSnapshot,metrics:{...metrics,latest_workloads:{},latest_cache_advice:null}})).toString("base64url");
+      }
       if(encoded.length<=4096){
         res.setHeader("X-DZ-Runner-Resources",encoded);
         res.setHeader("X-DZ-Runner-Resources-Proof",hmac(Buffer.from("dz-runner-resources-v1\n"+res.dzNonce+"\n"+status+"\n"+receipt+"\n"+encoded)));
@@ -543,8 +547,9 @@ function parseJson(raw) {
 let activeRunnerRequests=0,lastRunnerActivity=performance.now();
 const reclaimIdleCache=makeIdleCacheReclaimer({
   enabled:process.env.DRAGONZPYDER_COMPUTER_CACHE_RECLAIM_ENABLED==="1",
+  idleEpoch:()=>lastRunnerActivity,
   isIdle:()=>!!namespaceRuntime && activeRunnerRequests===0 &&
-    performance.now()-lastRunnerActivity>=60000 &&
+    performance.now()-lastRunnerActivity>=90000 &&
     [namespaceRuntime.sessions,namespaceRuntime.busy,namespaceRuntime.creating,
       namespaceRuntime.activeRoots,namespaceRuntime.activeCommands].every(group=>group.size===0) &&
     namespaceRuntime.browserGate?.state!=="starting" &&

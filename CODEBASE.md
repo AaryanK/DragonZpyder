@@ -1,6 +1,6 @@
 # DragonZpyder — codebase navigation
 
-[Candidate idle cache reclamation and deferred browser qualification](docs/codebase/IMPLEMENTATION.md#candidate-idle-cache-reclamation-and-deferred-browser-qualification) documents opt-in flags, safety boundaries and independent workload measurements.
+[Candidate targeted idle image-cache advice and deferred browser qualification](docs/codebase/IMPLEMENTATION.md#candidate-targeted-idle-image-cache-advice-and-deferred-browser-qualification) documents opt-in flags, fixed advice ranges, signed resource profiling, LibreOffice configuration and independent qualification.
 
 [Lean Computer startup and bounded native document dispatch](docs/codebase/IMPLEMENTATION.md#lean-computer-startup-and-bounded-native-document-dispatch) splits image package qualification from the recurring live isolation probe and makes bounded native document output available on explicit requests.
 
