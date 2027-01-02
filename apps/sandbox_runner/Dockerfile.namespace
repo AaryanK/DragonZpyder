@@ -18,6 +18,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsndfile1 libgomp1 fonts-noto-core fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/* \
     && chmod u-s,g-s /usr/bin/bwrap
+# Image-owned Debian LibreOffice registry only; do not mount generic /etc.
+RUN cp -a /etc/libreoffice /opt/dz-libreoffice-config \
+    && chmod -R a+rX,go-w /opt/dz-libreoffice-config \
+    && test -s /opt/dz-libreoffice-config/registry/main.xcd
 RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
     && /opt/operly-py/bin/pip install --no-cache-dir \
        beautifulsoup4 duckdb httpx imageio lxml matplotlib numpy odfpy openpyxl pandas Pillow \

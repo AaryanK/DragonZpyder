@@ -1,5 +1,19 @@
 # Tracked file inventory
 
+## Candidate targeted cache advice and application resource benchmark
+
+- [`.github/workflows/cpu-workstation.yml`](../../.github/workflows/cpu-workstation.yml) — Retain existing image, isolation, extended, persistent and harness gates; run all independent Python-interface probes and fixed warm/post-advice A/B pairs after existing checks, preserving eventual failure.
+- [`api/service_telemetry.py`](../../api/service_telemetry.py) — Accept exact backward-compatible signed Computer resource profile and advice schema, active-file/CPU/I/O counters, fixed app families and deferred isolation stage. Reject arbitrary strings and out-of-range values; existing Admin producer evidence exposes the latest snapshots.
+- [`api/tests/test_service_telemetry.py`](../../api/tests/test_service_telemetry.py) — Verify legacy and current authenticated health shapes, signed deltas, fixed tool/app names, bounded requested bytes and rejection of private output or unauthorized path fields.
+- [`apps/sandbox_runner/Dockerfile.namespace`](../../apps/sandbox_runner/Dockerfile.namespace) — Copy the Debian LibreOffice package config/registry at build time to a fixed image path and check main registry presence; preserve software, credentials and isolation.
+- [`apps/sandbox_runner/namespace_backend.mjs`](../../apps/sandbox_runner/namespace_backend.mjs) — Bind only immutable office package configuration read-only and profile actual namespace tool calls via the opt-in observer while preserving process root, cancellation, coordination and receipt semantics.
+- [`apps/sandbox_runner/namespace_backend.test.mjs`](../../apps/sandbox_runner/namespace_backend.test.mjs) — Verify read-only specific LibreOffice configuration binding without generic /etc exposure; preserve namespace, authorization and deferred gate regressions.
+- [`apps/sandbox_runner/resource_telemetry.mjs`](../../apps/sandbox_runner/resource_telemetry.mjs) — Replace unsupported cgroup writes with fixed Chromium/Blender root-owned read-only bounded advisory ranges, once per target per idle epoch. Add numeric cgroup CPU/I/O/active file and sampled workload resource observations, latest profiles and advice; no command/path disclosure.
+- [`apps/sandbox_runner/resource_telemetry.test.mjs`](../../apps/sandbox_runner/resource_telemetry.test.mjs) — Test idle epoch, in-flight and activity fences, threshold, fixed target bounds, failure handling, cgroup counters, telemetry receipt/error transparency and output privacy.
+- [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) — Use 90-second quiet period, idle epoch and existing active request/MCP/session fences; keep opt-in defaults and signed resource header ceiling, dropping optional profiles if oversized.
+- [`apps/sandbox_runner/workstation_resource_benchmark.mjs`](../../apps/sandbox_runner/workstation_resource_benchmark.mjs) — Use the live-proven Python interface for eleven fixed workload oracles, including actual office PDF text/read-only registry and FreeCAD tolerance, with bounded CI-only failure detail, resource profiles, and two advisory cache A/B modes.
+- [`apps/sandbox_runner/README.md`](../../apps/sandbox_runner/README.md) — Record targeted advice, flag defaults, live observations, limited scope and exact-image pending qualification.
+
 ## Exact harness-to-Computer qualification
 
 - [`api/tests/test_harness_namespace_e2e.py`](../../api/tests/test_harness_namespace_e2e.py) — Credential-free actual graph, signed transport, namespace and PostgreSQL fixture qualification.

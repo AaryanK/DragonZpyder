@@ -194,3 +194,25 @@ def test_computer_owner_group_metrics_allow_exact_versioned_schema_only():
                 {**fields,"largest_owner_rss_sum":-1},{**fields,"largest_owner_cpu_ticks":True}]:
         with pytest.raises(ValueError):
             st.normalize_health({**item,"metrics":{**metrics,**bad}},"computer")
+
+
+def test_computer_v2_profiles_and_cache_advice_are_fixed_and_backward_compatible():
+    metrics={key:None for key in st.RESOURCE_KEYS|st.OWNER_GROUP_KEYS}
+    metrics["process_scan_complete"]=False
+    metrics["startup"]={"fresh_guest_isolation":{"ms":30,"ok":True}}
+    metrics["external_export"]={"configured":False,"inflight":False,"queued":0,"accepted":0,"failed":0,"dropped":0,"pending":0}
+    metrics["largest_visible_processes"]=[{"family":"blender","rss":500,"descendant":True}]
+    item={**st.health_snapshot(),"metrics":metrics}
+    assert st.normalize_health(item,"computer")[0]=="computer"
+    profile={k:1 for k in st.WORKLOAD_COUNTERS|st.WORKLOAD_DELTAS}
+    profile.update(ok=True,cleanup=True,file_delta_bytes=-10,peak_rss_sum_bytes=None)
+    advice={"app":"chromium","outcome":"accepted","requested_bytes":64*1024*1024,"file_cache_delta_bytes":-60*1024*1024}
+    extended={**metrics,"active_file":7,"cpu_usec":30,"io_read_bytes":20,"io_write_bytes":None,
+              "latest_workloads":{"python.exec":profile},"latest_cache_advice":advice}
+    assert st.normalize_health({**item,"metrics":extended},"computer")[0]=="computer"
+    for bad in ({**extended,"latest_workloads":{"secret command":profile}},
+                {**extended,"latest_workloads":{"python.exec":{**profile,"stdout":"private"}}},
+                {**extended,"latest_workloads":{"python.exec":{**profile,"cpu_usec":-1}}},
+                {**extended,"latest_cache_advice":{**advice,"app":"/workspace/private"}},
+                {**extended,"latest_cache_advice":{**advice,"requested_bytes":64*1024*1024+1}}):
+        with pytest.raises(ValueError):st.normalize_health({**item,"metrics":bad},"computer")

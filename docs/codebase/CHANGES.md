@@ -1,5 +1,42 @@
 # Codebase change records
 
+## 2027-01-01 — Railway-tested targeted cache advice and Computer resource profiles
+
+- `.github/workflows/cpu-workstation.yml`: Retain existing image, isolation, extended, persistent and harness gates; run all independent Python-interface probes and fixed warm/post-advice A/B pairs after existing checks, preserving eventual failure.
+- `api/service_telemetry.py`: Accept exact backward-compatible signed Computer resource profile and advice schema, active-file/CPU/I/O counters, fixed app families and deferred isolation stage. Reject arbitrary strings and out-of-range values; existing Admin producer evidence exposes the latest snapshots.
+- `api/tests/test_service_telemetry.py`: Verify legacy and current authenticated health shapes, signed deltas, fixed tool/app names, bounded requested bytes and rejection of private output or unauthorized path fields.
+- `apps/sandbox_runner/Dockerfile.namespace`: Copy the Debian LibreOffice package config/registry at build time to a fixed image path and check main registry presence; preserve software, credentials and isolation.
+- `apps/sandbox_runner/namespace_backend.mjs`: Bind only immutable office package configuration read-only and profile actual namespace tool calls via the opt-in observer while preserving process root, cancellation, coordination and receipt semantics.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verify read-only specific LibreOffice configuration binding without generic /etc exposure; preserve namespace, authorization and deferred gate regressions.
+- `apps/sandbox_runner/resource_telemetry.mjs`: Replace unsupported cgroup writes with fixed Chromium/Blender root-owned read-only bounded advisory ranges, once per target per idle epoch. Add numeric cgroup CPU/I/O/active file and sampled workload resource observations, latest profiles and advice; no command/path disclosure.
+- `apps/sandbox_runner/resource_telemetry.test.mjs`: Test idle epoch, in-flight and activity fences, threshold, fixed target bounds, failure handling, cgroup counters, telemetry receipt/error transparency and output privacy.
+- `apps/sandbox_runner/server.mjs`: Use 90-second quiet period, idle epoch and existing active request/MCP/session fences; keep opt-in defaults and signed resource header ceiling, dropping optional profiles if oversized.
+- `apps/sandbox_runner/workstation_resource_benchmark.mjs`: Use the live-proven Python interface for eleven fixed workload oracles, including actual office PDF text/read-only registry and FreeCAD tolerance, with bounded CI-only failure detail, resource profiles, and two advisory cache A/B modes.
+- `apps/sandbox_runner/README.md`: Record targeted advice, flag defaults, live observations, limited scope and exact-image pending qualification.
+- `CODEBASE.md`: Update navigation to targeted advice and profiling details.
+- `docs/codebase/IMPLEMENTATION.md`: Document execution and telemetry boundaries, prior manual evidence, and deferred rollout.
+- `docs/codebase/FILE_INDEX.md`: Update indexed responsibilities for targeted advice, office config and signed profiling.
+- `docs/codebase/CHANGES.md`: Record the candidate revision and verification limits.
+
+The prior manual Railway A/B supports only the two fixed ranges; exact-image and production qualification of this implementation remain pending. All flags remain off by default; no merge, paid live test, or production change.
+
+## 2026-12-31 — Candidate idle cache reclamation and per-application latency
+
+- `.github/workflows/cpu-workstation.yml`: Retain full and default core qualification; add deferred gate and isolated per-application cgroup benchmark runs.
+- `apps/sandbox_runner/namespace_backend.mjs`: Observe startup memory; opt-in defer Chromium while retaining fresh isolation and fail-closed pre-allocation browser gate.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Cover deferred startup, concurrent single-flight browser gate and sticky failure before coordination claim.
+- `apps/sandbox_runner/server.mjs`: Count active execution requests and invoke idle reclaim from existing sampler; expose independent browser readiness.
+- `apps/sandbox_runner/resource_telemetry.mjs`: Read cgroup snapshots; sample workload peaks and perform bounded optional service-local file cache reclaim.
+- `apps/sandbox_runner/resource_telemetry.test.mjs`: Verify bounded reclaim, idle check, unsupported handling, single-flight and sampled memory measurement.
+- `apps/sandbox_runner/workstation_resource_benchmark.mjs`: Run one fixed offline application workload per dedicated container; record cgroup memory before, peak, exit, settled and latency.
+- `apps/sandbox_runner/README.md`: Document opt-in flags, caveats and qualification.
+- `CODEBASE.md`: Link the new execution and measurement guide.
+- `docs/codebase/IMPLEMENTATION.md`: Describe idle reclamation, lazy browser gate and measurement caveats.
+- `docs/codebase/FILE_INDEX.md`: Index the new benchmark and updated source paths.
+- `docs/codebase/CHANGES.md`: Record candidate changes and limits.
+
+Both runtime flags remain disabled by default; no production deployment or observed candidate latency is claimed.
+
 ## 2026-12-30 — Public landing announcement visual audit
 
 - `.github/workflows/web.yml`: Advance the reviewed reference artifact to Web run 52875893880 at `44947f1a` after all 212 functional browser tests passed and all sixteen screenshots were inspected. Compare the original matrix unchanged: the landing announcement intentionally changes desktop/mobile home, prior base-branch file actions changed Files, and removal of unrelated workspace promotion changes Settings. Confirmed the fourteen non-home rendered surfaces match the previous inspected candidate (twelve pixel-identical; two differ by at most two channel values). The final candidate includes readable Personal release buttons and footer. Retain all comparisons, failure behavior and thresholds. A new exact-commit run is required to verify the fixed baseline; no deployment inference.

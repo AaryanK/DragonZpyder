@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { sampleResources } from "./resource_telemetry.mjs";
+import { sampleResources, makeIdleCacheReclaimer } from "./resource_telemetry.mjs";
 let resourceSnapshot=null, resourceSampling=false;
 import { makeTraceExporter } from "./trace_export.mjs";
 const traceExporter=makeTraceExporter();
@@ -205,7 +205,11 @@ function sendJson(res, status, value, { signed = true } = {}) {
     res.setHeader("X-DZ-Runner-Trace",receipt);
     res.setHeader("X-DZ-Runner-Trace-Proof",hmac(Buffer.from("dz-runner-trace-v1\n"+res.dzNonce+"\n"+status+"\n"+receipt)));
     if(resourceSnapshot){
-      const encoded=Buffer.from(JSON.stringify(resourceSnapshot)).toString("base64url");
+      let encoded=Buffer.from(JSON.stringify(resourceSnapshot)).toString("base64url");
+      if(encoded.length>4096){
+        const {latest_workloads,latest_cache_advice,...metrics}=resourceSnapshot.metrics;
+        encoded=Buffer.from(JSON.stringify({...resourceSnapshot,metrics:{...metrics,latest_workloads:{},latest_cache_advice:null}})).toString("base64url");
+      }
       if(encoded.length<=4096){
         res.setHeader("X-DZ-Runner-Resources",encoded);
         res.setHeader("X-DZ-Runner-Resources-Proof",hmac(Buffer.from("dz-runner-resources-v1\n"+res.dzNonce+"\n"+status+"\n"+receipt+"\n"+encoded)));
@@ -540,6 +544,17 @@ function parseJson(raw) {
   }
 }
 
+let activeRunnerRequests=0,lastRunnerActivity=performance.now();
+const reclaimIdleCache=makeIdleCacheReclaimer({
+  enabled:process.env.DRAGONZPYDER_COMPUTER_CACHE_RECLAIM_ENABLED==="1",
+  idleEpoch:()=>lastRunnerActivity,
+  isIdle:()=>!!namespaceRuntime && activeRunnerRequests===0 &&
+    performance.now()-lastRunnerActivity>=90000 &&
+    [namespaceRuntime.sessions,namespaceRuntime.busy,namespaceRuntime.creating,
+      namespaceRuntime.activeRoots,namespaceRuntime.activeCommands].every(group=>group.size===0) &&
+    namespaceRuntime.browserGate?.state!=="starting" &&
+    (process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED!=="1"||mcpStartup.ready)
+});
 const server = http.createServer(async (req, res) => {
   const received=process.hrtime.bigint();
   let pathname = "/";
@@ -555,7 +570,7 @@ const server = http.createServer(async (req, res) => {
       mcp_execution_ready: mcpStartup.ready,
       legacy_vm_create_enabled: !namespaceRuntime && process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1",
       isolation: namespaceRuntime?"railway-linux-namespace":"railway-sandbox",
-      ...(namespaceRuntime?{namespace_host_id:namespaceRuntime.host,max_active_sessions:namespaceRuntime.maxSessions,personal_files:personalFilesEnabled}:{}),
+      ...(namespaceRuntime?{namespace_host_id:namespaceRuntime.host,max_active_sessions:namespaceRuntime.maxSessions,personal_files:personalFilesEnabled,browser_qualification:namespaceRuntime.browserGate?.state??"ready"}:{}),
       private_network_default: false,
       replay_protection: true,
       coordination: coordination ? "postgres" : "single-process",
@@ -566,6 +581,7 @@ const server = http.createServer(async (req, res) => {
     }, { signed: false });
   }
   if (!pathname.startsWith("/v2/computer/")) return sendJson(res, 404, { detail: "Not found" }, { signed: false });
+  activeRunnerRequests++;lastRunnerActivity=performance.now();
   try {
     const mcpArtifactRoute = pathname === "/v2/computer/mcp-artifact-operation";
     const mcpRoute = pathname === "/v2/computer/mcp-operation" || mcpArtifactRoute;
@@ -663,7 +679,7 @@ const server = http.createServer(async (req, res) => {
       status === 422 ? "Computer request rejected" : "Sandbox runner operation failed";
     console.error(`Scoped sandbox request failed status=${status}`);
     return sendJson(res, status, { detail: safeMessage, ...(res.dzNonce && pathname === "/v2/computer/sessions" && error?.allocationCleanupConfirmed === true ? {allocation_cleanup_confirmed:true} : {}), ...(res.dzNonce && pathname === "/v2/computer/sessions" && SESSION_RE.test(error?.allocationId||"") ? {allocation_id:error.allocationId} : {}), ...(res.dzNonce && pathname === "/v2/computer/sessions" && Number.isInteger(error?.bootstrapExitCode) && error.bootstrapExitCode>=0 && error.bootstrapExitCode<=255 ? {bootstrap_exit_code:error.bootstrapExitCode} : {}) });
-  }
+  } finally {activeRunnerRequests--;lastRunnerActivity=performance.now();}
 });
 
 if (!RUNNER_TOKEN) { console.error("DRAGONZPYDER_RUNNER_TOKEN is required"); process.exit(1); }
@@ -687,6 +703,7 @@ async function sampleLocalResources(){
   if(resourceSampling)return;resourceSampling=true;
   try{resourceSnapshot=await sampleResources(namespaceRuntime,traceExporter);
     console.info("DZ_COMPUTER_RESOURCE_SAMPLE "+JSON.stringify(resourceSnapshot));
+    await reclaimIdleCache();
   }catch{}finally{resourceSampling=false;}
 }
 server.listen(PORT, "0.0.0.0", () => {
