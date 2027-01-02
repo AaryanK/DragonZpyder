@@ -110,10 +110,11 @@ const MiB=1024*1024;
 const exec=promisify(execFile);
 // Only image-owned paths with live Railway evidence. Never use a model-supplied
 // pathname, guest workspace, directory sweep, or global kernel cache control.
-const cacheTargets=["chromium","blender"];
+// Blender removed from the image; never attempt an advisory syscall on it.
+const cacheTargets=["chromium"];
 const adviceProgram=String.raw`
 import os, stat, sys
-paths={"chromium":"/usr/lib/chromium/chromium","blender":"/usr/bin/blender"}
+paths={"chromium":"/usr/lib/chromium/chromium"}
 path=os.path.realpath(paths[sys.argv[1]])
 if not path.startswith("/usr/"): raise ValueError("not image-owned")
 fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)

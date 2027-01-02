@@ -164,10 +164,8 @@ jobs:
         run: |
           flags=(--rm --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --memory 2g --memory-swap 2g --cpus 2)
           failed=0
-          for app in chromium libreoffice blender freecad cadquery build123d openscad ffmpeg scientific manim tex; do
+          for app in chromium libreoffice freecad build123d openscad ffmpeg scientific manim tex; do
             docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_resource_benchmark.mjs "$app" || failed=1
           done
-          for app in chromium blender; do
-            docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_resource_benchmark.mjs "$app" --ab || failed=1
-          done
+          docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_resource_benchmark.mjs chromium --ab || failed=1
           exit "$failed"

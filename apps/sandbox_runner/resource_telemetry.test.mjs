@@ -30,7 +30,7 @@ test("grouped owner RSS is advisory and fences PID reuse without exposing identi
   assert.deepEqual(parseProcessStat("10 (shell with ) paren) "+fields.join(" ")),{parent:1,cpu:11,start:100});
 });
 
-test("image advice is idle-only, single-flight, bounded to two tested targets per idle epoch",async()=>{
+test("image advice is idle-only, single-flight, bounded to one retained target per idle epoch",async()=>{
   let idle=false,writes=[],release,epoch=1;
   const snapshot=async()=>({inactive_file:512*1024**2,file:600*1024**2,memory_current:640*1024**2});
   const reclaimer=makeIdleCacheReclaimer({enabled:true,isIdle:()=>idle,idleEpoch:()=>epoch,snapshot,
@@ -39,13 +39,13 @@ test("image advice is idle-only, single-flight, bounded to two tested targets pe
   const first=reclaimer();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(await reclaimer(),null);release();
   assert.equal((await first).requested_bytes,64*1024**2);
-  assert.equal((await reclaimer()).app,"blender");
   assert.equal(await reclaimer(),null);
-  assert.deepEqual(writes,["chromium","blender"]);
+  assert.deepEqual(writes,["chromium"]);
   epoch++;
   assert.equal((await reclaimer()).app,"chromium");
   assert.equal(await makeIdleCacheReclaimer({isIdle:()=>true,advise:()=>assert.fail()})(),null);
   await assert.rejects(adviseImageCache("/workspace/private"),/Unknown cache target/);
+  await assert.rejects(adviseImageCache("blender"),/Unknown cache target/);
 });
 test("cache advice rechecks activity, idle epoch and minimum inactive file cache before dispatch",async()=>{
   let idle=true,epoch=1;
@@ -59,7 +59,7 @@ test("unsupported advice fails safely, never retries in same idle epoch",async()
   let calls=0;
   const reclaim=makeIdleCacheReclaimer({enabled:true,isIdle:()=>true,snapshot:async()=>({inactive_file:512*1024**2}),
     advise:async()=>{calls++;throw Error("private failure");},emit:r=>{assert.equal(r.outcome,"failed");assert.equal(r.requested_bytes,null);assert.ok(!JSON.stringify(r).includes("private failure"));}});
-  await reclaim();await reclaim();assert.equal(await reclaim(),null);assert.equal(calls,2);
+  await reclaim();await reclaim();assert.equal(await reclaim(),null);assert.equal(calls,1);
 });
 test("resource counter snapshots preserve unknown fields and sum device I/O",async()=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),"dz-cgroup-fixture-"));

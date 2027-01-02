@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2027-01-01 — Remove CadQuery and Blender from the default Computer image
+
+- `.github/workflows/cpu-workstation.yml`: Retain all security, persistence and real harness gates; run nine retained application resource probes and Chromium A/B.
+- `apps/sandbox_runner/Dockerfile.namespace`: Remove Blender and CadQuery installations; retain Build123d, its separately named cadquery-ocp dependency, FreeCAD, OpenSCAD, Manifold3D and all other packages. Require both removed applications absent and retained CAD engines functional.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Replace removed application probes with absence checks in the actual guest; keep Build123d, OCP, FreeCAD, mesh and other real execution oracles.
+- `apps/sandbox_runner/workstation_resource_benchmark.mjs`: Remove two unavailable workloads and Blender A/B; retain independent resource/cleanup evidence for all remaining application probes.
+- `apps/sandbox_runner/resource_telemetry.mjs`: Remove Blender from the cache advice allowlist; one bounded fixed Chromium range per idle epoch, existing inactivity and isolation gates unchanged. Keep historical process-family compatibility.
+- `apps/sandbox_runner/resource_telemetry.test.mjs`: Qualify single-target scheduling and failure bounds, explicitly reject removed Blender target.
+- `api/agent_platform/computer_capabilities.py`: Advertise retained CAD engines rather than planning unavailable Blender/CadQuery workloads; no tool authority change.
+- `apps/sandbox_runner/README.md`: Document the reduced image, retained shared CAD dependency and qualification requirements.
+- `docs/codebase/IMPLEMENTATION.md`: Describe reduced image, one-target advice and retained independent resource qualification.
+- `docs/codebase/FILE_INDEX.md`: Record updated responsibilities for reduced image.
+- `CODEBASE.md`: Link the reduced runtime profile.
+- `docs/codebase/CHANGES.md`: Record the removal rationale and verification boundaries.
+
+Operator production benchmark of PR #526 found 648 MiB and 359 MiB additional file cache after CadQuery and Blender respectively; all 19 operations passed. These sequential observations are not independent persistent savings or a billing guarantee. Retain Build123d/OCP and other capabilities. Signed API telemetry continues accepting historical Blender observations for rollback. Local source/contract verification and exact image CI are separate; no production deployment or flag changes by this candidate.
+
 ## 2027-01-01 — Railway-tested targeted cache advice and Computer resource profiles
 
 - `.github/workflows/cpu-workstation.yml`: Retain existing image, isolation, extended, persistent and harness gates; run all independent Python-interface probes and fixed warm/post-advice A/B pairs after existing checks, preserving eventual failure.

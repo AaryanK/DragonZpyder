@@ -1,5 +1,17 @@
 # Tracked file inventory
 
+## Reduced Computer image
+
+- [`.github/workflows/cpu-workstation.yml`](../../.github/workflows/cpu-workstation.yml) — Retain all security, persistence and real harness gates; run nine retained application resource probes and Chromium A/B.
+- [`apps/sandbox_runner/Dockerfile.namespace`](../../apps/sandbox_runner/Dockerfile.namespace) — Remove Blender and CadQuery installations; retain Build123d, its separately named cadquery-ocp dependency, FreeCAD, OpenSCAD, Manifold3D and all other packages. Require both removed applications absent and retained CAD engines functional.
+- [`apps/sandbox_runner/workstation_extended_qualification.mjs`](../../apps/sandbox_runner/workstation_extended_qualification.mjs) — Replace removed application probes with absence checks in the actual guest; keep Build123d, OCP, FreeCAD, mesh and other real execution oracles.
+- [`apps/sandbox_runner/workstation_resource_benchmark.mjs`](../../apps/sandbox_runner/workstation_resource_benchmark.mjs) — Remove two unavailable workloads and Blender A/B; retain independent resource/cleanup evidence for all remaining application probes.
+- [`apps/sandbox_runner/resource_telemetry.mjs`](../../apps/sandbox_runner/resource_telemetry.mjs) — Remove Blender from the cache advice allowlist; one bounded fixed Chromium range per idle epoch, existing inactivity and isolation gates unchanged. Keep historical process-family compatibility.
+- [`apps/sandbox_runner/resource_telemetry.test.mjs`](../../apps/sandbox_runner/resource_telemetry.test.mjs) — Qualify single-target scheduling and failure bounds, explicitly reject removed Blender target.
+- [`api/agent_platform/computer_capabilities.py`](../../api/agent_platform/computer_capabilities.py) — Advertise retained CAD engines rather than planning unavailable Blender/CadQuery workloads; no tool authority change.
+- [`apps/sandbox_runner/README.md`](../../apps/sandbox_runner/README.md) — Document the reduced image, retained shared CAD dependency and qualification requirements.
+- [`docs/codebase/IMPLEMENTATION.md`](../../docs/codebase/IMPLEMENTATION.md) — Describe reduced image, one-target advice and retained independent resource qualification.
+
 ## Candidate targeted cache advice and application resource benchmark
 
 - [`.github/workflows/cpu-workstation.yml`](../../.github/workflows/cpu-workstation.yml) — Retain existing image, isolation, extended, persistent and harness gates; run all independent Python-interface probes and fixed warm/post-advice A/B pairs after existing checks, preserving eventual failure.

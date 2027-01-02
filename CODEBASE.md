@@ -1,5 +1,7 @@
 # DragonZpyder — codebase navigation
 
+The reduced Computer image excludes CadQuery and Blender while retaining Build123d/OCP, FreeCAD and OpenSCAD; [runner profile](apps/sandbox_runner/README.md) records exact-image qualification requirements.
+
 [Candidate targeted idle image-cache advice and deferred browser qualification](docs/codebase/IMPLEMENTATION.md#candidate-targeted-idle-image-cache-advice-and-deferred-browser-qualification) documents opt-in flags, fixed advice ranges, signed resource profiling, LibreOffice configuration and independent qualification.
 
 [Lean Computer startup and bounded native document dispatch](docs/codebase/IMPLEMENTATION.md#lean-computer-startup-and-bounded-native-document-dispatch) splits image package qualification from the recurring live isolation probe and makes bounded native document output available on explicit requests.
