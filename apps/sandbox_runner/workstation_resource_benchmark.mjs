@@ -22,20 +22,11 @@ Path('probe.txt').write_text('Resource benchmark')
 subprocess.run(['libreoffice','-env:UserInstallation=file:///tmp/dz-lo-probe','--headless','--convert-to','pdf','--outdir','.','probe.txt'],check=True,timeout=45)
 assert Path('probe.pdf').read_bytes().startswith(b'%PDF')
 assert 'Resource benchmark' in subprocess.check_output(['pdftotext','probe.pdf','-'],text=True)`,
-  blender: `import subprocess
-subprocess.run(['blender','-b','-t','2','-noaudio','--factory-startup','--python-expr','import bpy, os; bpy.ops.mesh.primitive_uv_sphere_add(); bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath("probe.blend"))'],check=True,timeout=45)
-from pathlib import Path
-assert Path('probe.blend').stat().st_size>0`,
   freecad: `import FreeCAD, Part
 b=Part.makeBox(2,3,4)
 assert abs(b.Volume-24)<1e-6
 b.exportStep('probe.step')
 assert abs(Part.read('probe.step').Volume-24)<1e-6`,
-  cadquery: `import cadquery as cq
-s=cq.Workplane('XY').box(2,3,4)
-assert s.val().isValid()
-cq.exporters.export(s,'probe.step')
-assert cq.importers.importStep('probe.step').val().isValid()`,
   build123d: `from build123d import Box,export_step,import_step
 s=Box(2,3,4)
 assert abs(s.volume-24)<1e-6
@@ -71,7 +62,7 @@ subprocess.run(['pdflatex','-interaction=nonstopmode','-halt-on-error','probe.te
 assert Path('probe.pdf').read_bytes().startswith(b'%PDF')`,
 };
 const app=process.argv[2],ab=process.argv[3]==="--ab";
-if(!Object.hasOwn(probes,app)||(!ab&&process.argv.length!==3)||(ab&&(process.argv.length!==4||!["chromium","blender"].includes(app))))throw Error("Select one fixed application");
+if(!Object.hasOwn(probes,app)||(!ab&&process.argv.length!==3)||(ab&&(process.argv.length!==4||app!=="chromium")))throw Error("Select one fixed application");
 let failed=false;
 async function workload(phase){
   const {measurement,result,failed:invocationFailed}=await measureMemory(

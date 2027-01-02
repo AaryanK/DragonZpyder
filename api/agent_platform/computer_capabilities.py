@@ -99,8 +99,9 @@ Computer capability manifest (declared sandbox template; not live verification):
   For substantial renders, validate video dimensions, duration, decoding and
   actual visible frames before claiming completion. Headless CPU only; no
   GPU or graphical desktop entitlement. Online package installs remain unavailable.
-- Additional CPU applications: OpenSCAD CLI, FreeCAD, Blender; updated images
-  include CadQuery, build123d, OCP and Manifold3D. Verify imports and actual output.
+- Additional CPU applications: OpenSCAD CLI, FreeCAD, build123d, OCP and
+  Manifold3D. Verify imports and actual output. CadQuery and Blender are
+  no longer bundled in the reduced image; do not assume availability.
   FreeCAD uses offscreen Qt and Debian's native modules at /usr/lib/freecad-python3/lib.
   On older images invoke /usr/bin/python3 with that directory on sys.path.
   For Trimesh Boolean operations use engine='manifold' if installed.

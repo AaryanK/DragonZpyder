@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config python3-dev libcairo2-dev libpango1.0-dev libgl1 libegl1 \
     fonts-dejavu fonts-liberation libreoffice-writer libreoffice-calc libreoffice-impress texlive-latex-base texlive-latex-extra \
     texlive-fonts-recommended texlive-science dvisvgm imagemagick pandoc \
-    libegl-mesa0 libgl1-mesa-dri libgles2 openscad freecad blender espeak-ng flite \
+    libegl-mesa0 libgl1-mesa-dri libgles2 openscad freecad espeak-ng flite \
     libsndfile1 libgomp1 fonts-noto-core fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/* \
     && chmod u-s,g-s /usr/bin/bwrap
@@ -38,13 +38,14 @@ RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
        'python-dateutil>=2.9,<3' 'babel>=2.17,<3' 'markdown-it-py>=3,<5' \
        'statsmodels>=0.14,<1' 'joblib>=1.4,<2' 'psutil>=6,<8' 'pytest-asyncio>=0.26,<2' \
        'python-multipart>=0.0.20,<1' 'websockets>=14,<17' 'pypandoc>=1.15,<2' \
-       'cadquery==2.7.0' 'build123d==0.10.0' 'cadquery-ocp==7.8.1.1.post1' 'ocp_gordon==0.1.18' 'manifold3d>=3,<4' \
+       'build123d==0.10.0' 'cadquery-ocp==7.8.1.1.post1' 'ocp_gordon==0.1.18' 'manifold3d>=3,<4' \
     && chmod -R a+rX,go-w /opt/operly-py
 COPY --chown=0:0 --chmod=0444 apps/sandbox_runner/dz_runtime.py /tmp/dz_runtime.py
 RUN install -m 0444 /tmp/dz_runtime.py "$(/opt/operly-py/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/dz_runtime.py" \
     && rm /tmp/dz_runtime.py
-# CAD build gate: both B-rep engines and the mesh Boolean backend must actually work.
-RUN QT_QPA_PLATFORM=offscreen /opt/operly-py/bin/python -c "import cadquery as cq, build123d as b, manifold3d, trimesh, dz_runtime; assert abs(cq.Workplane('XY').box(2,3,4).val().Volume()-24)<1e-6; assert abs(b.Box(2,3,4).volume-24)<1e-6; assert trimesh.creation.box().difference(trimesh.creation.box(extents=[.5,.5,2]), engine='manifold').is_watertight; assert dz_runtime.native_paths()['chromium']" \
+# CAD build gate: retained Build123d/FreeCAD and mesh Boolean backend must work.
+# cadquery-ocp is retained for Build123d; the CadQuery package itself is not installed.
+RUN QT_QPA_PLATFORM=offscreen /opt/operly-py/bin/python -c "import importlib.util, build123d as b, manifold3d, trimesh, dz_runtime; assert importlib.util.find_spec('cadquery') is None; assert abs(b.Box(2,3,4).volume-24)<1e-6; assert trimesh.creation.box().difference(trimesh.creation.box(extents=[.5,.5,2]), engine='manifold').is_watertight; assert dz_runtime.native_paths()['chromium']" \
     && QT_QPA_PLATFORM=offscreen /usr/bin/python3 -c "import sys; sys.path.insert(0,'/usr/lib/freecad-python3/lib'); import FreeCAD, Part; assert abs(Part.makeBox(2,3,4).Volume-24)<1e-6"
 # Manim 0.19 uses PyAV's automatic encoder threading. Bound the encoder
 # explicitly to fit the existing per-process address-space and PID limits.
@@ -53,7 +54,7 @@ RUN /opt/operly-py/bin/python -c 'from pathlib import Path; import manim; p=Path
 RUN /opt/operly-py/bin/pip check \
     && /opt/operly-py/bin/python -c "import manim, cv2, sympy, sklearn, skimage, seaborn, plotly, networkx, trimesh, moviepy, pydub, xlsxwriter" \
     && command -v latex && command -v dvisvgm && command -v pandoc && command -v ffprobe
-RUN command -v openscad && command -v freecadcmd && command -v blender && command -v espeak-ng \
+RUN command -v openscad && command -v freecadcmd && ! command -v blender && command -v espeak-ng \
     && /opt/operly-py/bin/python -c "import fastapi, uvicorn, flask, sqlalchemy, shapely, pyproj, ezdxf, pygltflib, cairosvg, librosa, music21, mido, qrcode, fpdf, statsmodels, pytest, hypothesis"
 # Browser and build assets are installed at image build time, never fetched by a user process.
 RUN mkdir -p /opt/dz-web \
